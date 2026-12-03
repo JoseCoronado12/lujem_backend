@@ -10,7 +10,12 @@ import { Sale } from '../sale/entities/sale.entity';
 import { CreateCustomerDto } from './dto/create-customer.dto';
 import { UpdateCustomerDto } from './dto/update-customer.dto';
 import { Customer } from './entities/customer.entity';
-import { createHash, randomBytes } from 'node:crypto';
+import {
+  createHash,
+  randomBytes,
+  randomInt,
+  timingSafeEqual,
+} from 'node:crypto';
 
 @Injectable()
 export class CustomerService {
@@ -140,11 +145,63 @@ export class CustomerService {
       where: { correo, activo: true },
     });
     if (!customer) return null;
-    const token = randomBytes(32).toString('hex');
-    customer.resetTokenHash = createHash('sha256').update(token).digest('hex');
-    customer.resetTokenExpires = new Date(Date.now() + 30 * 60 * 1000);
+
+    const now = new Date();
+    const windowDurationMs = 60 * 60 * 1000;
+    const cooldownMs = 60 * 1000;
+    const sendWindowStart = customer.resetTokenSendWindowStart;
+    const isInSendWindow =
+      sendWindowStart !== null &&
+      now.getTime() - sendWindowStart.getTime() < windowDurationMs;
+    const sendCount = isInSendWindow ? customer.resetTokenSendCount : 0;
+
+    if (
+      (customer.resetTokenSentAt &&
+        now.getTime() - customer.resetTokenSentAt.getTime() < cooldownMs) ||
+      sendCount >= 3
+    ) {
+      return null;
+    }
+
+    const code = randomInt(100000, 1000000).toString();
+    customer.resetTokenHash = createHash('sha256').update(code).digest('hex');
+    customer.resetTokenExpires = new Date(now.getTime() + 10 * 60 * 1000);
+    customer.resetTokenSentAt = now;
+    customer.resetTokenAttempts = 0;
+    customer.resetTokenSendCount = sendCount + 1;
+    customer.resetTokenSendWindowStart = isInSendWindow
+      ? sendWindowStart
+      : now;
     await this.customerRepository.save(customer);
-    return token;
+    return code;
+  }
+
+  async cancelPasswordReset(correo: string): Promise<void> {
+    const customer = await this.customerRepository.findOne({
+      where: { correo, activo: true },
+      select: {
+        identificacion: true,
+        correo: true,
+        resetTokenHash: true,
+        resetTokenExpires: true,
+        resetTokenSentAt: true,
+        resetTokenAttempts: true,
+        resetTokenSendCount: true,
+        resetTokenSendWindowStart: true,
+        activo: true,
+      },
+    });
+    if (!customer) return;
+
+    customer.resetTokenHash = null;
+    customer.resetTokenExpires = null;
+    customer.resetTokenSentAt = null;
+    customer.resetTokenAttempts = 0;
+    customer.resetTokenSendCount = Math.max(0, customer.resetTokenSendCount - 1);
+    if (customer.resetTokenSendCount === 0) {
+      customer.resetTokenSendWindowStart = null;
+    }
+    await this.customerRepository.save(customer);
   }
 
   async resetPassword(
@@ -161,20 +218,43 @@ export class CustomerService {
         contrasenaHash: true,
         resetTokenHash: true,
         resetTokenExpires: true,
+        resetTokenAttempts: true,
+        refreshTokenHash: true,
         activo: true,
       },
     });
     if (
       !customer ||
-      customer.resetTokenHash !== hash ||
+      !customer.resetTokenHash ||
       !customer.resetTokenExpires ||
-      customer.resetTokenExpires.getTime() < Date.now()
+      customer.resetTokenExpires.getTime() <= Date.now() ||
+      customer.resetTokenAttempts >= 5
     ) {
-      throw new ConflictException('Token de recuperación inválido o expirado');
+      throw new ConflictException('Código inválido o expirado');
     }
+
+    const expectedHash = Buffer.from(customer.resetTokenHash, 'hex');
+    const providedHash = Buffer.from(hash, 'hex');
+    const codeMatches =
+      expectedHash.length === providedHash.length &&
+      timingSafeEqual(expectedHash, providedHash);
+
+    if (!codeMatches) {
+      customer.resetTokenAttempts += 1;
+      if (customer.resetTokenAttempts >= 5) {
+        customer.resetTokenHash = null;
+        customer.resetTokenExpires = null;
+      }
+      await this.customerRepository.save(customer);
+      throw new ConflictException('Código inválido o expirado');
+    }
+
     customer.contrasenaHash = await bcrypt.hash(password, this.saltRounds);
     customer.resetTokenHash = null;
     customer.resetTokenExpires = null;
+    customer.resetTokenSentAt = null;
+    customer.resetTokenAttempts = 0;
+    customer.refreshTokenHash = null;
     await this.customerRepository.save(customer);
   }
 

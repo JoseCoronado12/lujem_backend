@@ -17,10 +17,11 @@ import { CustomerRegistrationDto } from './dto/customer-registration.dto';
 import {
   RefreshTokenDto,
   RequestPasswordResetDto,
-  ResetPasswordDto,
   VerifyEmailDto,
 } from '../auth/dto/account-recovery.dto';
+import { CustomerResetPasswordDto } from './dto/customer-reset-password.dto';
 import { UpdateCustomerDto } from './dto/update-customer.dto';
+import { Throttle } from '@nestjs/throttler';
 
 @Controller('customer-auth')
 export class CustomerAuthController {
@@ -39,12 +40,14 @@ export class CustomerAuthController {
   }
 
   @Post('password-reset/request')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   requestPasswordReset(@Body() dto: RequestPasswordResetDto) {
     return this.customerAuthService.requestPasswordReset(dto.email);
   }
 
   @Post('password-reset')
-  resetPassword(@Body() dto: ResetPasswordDto) {
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  resetPassword(@Body() dto: CustomerResetPasswordDto) {
     return this.customerAuthService.resetPassword(
       dto.email,
       dto.token,

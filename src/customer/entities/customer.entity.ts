@@ -59,6 +59,32 @@ export class Customer {
   @Column({ name: 'reset_token_expires', type: 'datetime', nullable: true })
   resetTokenExpires: Date | null;
 
+  @Column({ name: 'reset_token_sent_at', type: 'datetime', nullable: true })
+  resetTokenSentAt: Date | null;
+
+  @Column({
+    name: 'reset_token_attempts',
+    type: 'smallint',
+    unsigned: true,
+    default: 0,
+  })
+  resetTokenAttempts: number;
+
+  @Column({
+    name: 'reset_token_send_count',
+    type: 'tinyint',
+    unsigned: true,
+    default: 0,
+  })
+  resetTokenSendCount: number;
+
+  @Column({
+    name: 'reset_token_send_window_start',
+    type: 'datetime',
+    nullable: true,
+  })
+  resetTokenSendWindowStart: Date | null;
+
   @Exclude()
   @Column({ name: 'verification_token_hash', type: 'varchar', length: 64, nullable: true, select: false })
   verificationTokenHash: string | null;

@@ -1,4 +1,8 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { Customer } from './entities/customer.entity';
@@ -8,12 +12,16 @@ import { CustomerService } from './customer.service';
 import { CustomerLoginDto } from './dto/customer-login.dto';
 import { CustomerRegistrationDto } from './dto/customer-registration.dto';
 import { UpdateCustomerDto } from './dto/update-customer.dto';
+import { MailService } from '../mail/mail.service';
 
 @Injectable()
 export class CustomerAuthService {
+  private readonly logger = new Logger(CustomerAuthService.name);
+
   constructor(
     private readonly customerService: CustomerService,
     private readonly jwtService: JwtService,
+    private readonly mailService: MailService,
   ) {}
 
   async register(dto: CustomerRegistrationDto): Promise<CustomerAuthResponse> {
@@ -62,10 +70,27 @@ export class CustomerAuthService {
   }
 
   async requestPasswordReset(correo: string): Promise<{ message: string }> {
-    await this.customerService.requestPasswordReset(correo);
+    const code = await this.customerService.requestPasswordReset(correo);
+    if (code) {
+      try {
+        await this.mailService.sendPasswordResetCode(correo, code);
+      } catch (error) {
+        await this.customerService.cancelPasswordReset(correo);
+        this.logger.error(
+          'Password reset email delivery failed',
+          error instanceof Error
+            ? error.message.replace(
+                /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,
+                '[email redacted]',
+              )
+            : 'Unknown error',
+        );
+      }
+    }
+
     return {
       message:
-        'Si el correo existe, se enviará un enlace de recuperación.',
+        'Si el correo está registrado, recibirás un código de recuperación. Revisa también la carpeta de correo no deseado.',
     };
   }
 
